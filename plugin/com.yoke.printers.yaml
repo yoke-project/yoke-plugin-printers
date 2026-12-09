@@ -1,0 +1,44 @@
+manifest: 1
+id: com.yoke.printers
+protocol: 1
+streams:
+  - id: printers.status
+commands:
+  - id: printers.job.cancel
+  - id: printers.default.set
+  - id: printers.enable.set
+  - id: printers.test
+queries:
+  - id: printers.status
+occurrences:
+  - id: printers.attention
+  - id: printers.supply.low
+  - id: printers.job.done
+capabilities:
+  - name: query.printers.status.answer
+    governs:
+      query: printers.status
+  - name: command.printers.job.cancel.accept
+    governs:
+      command: printers.job.cancel
+  - name: command.printers.default.set.accept
+    governs:
+      command: printers.default.set
+  - name: command.printers.enable.set.accept
+    governs:
+      command: printers.enable.set
+  - name: command.printers.test.accept
+    governs:
+      command: printers.test
+  - name: stream.printers.status.publish
+    governs:
+      stream: printers.status
+  - name: event.printers.attention.report
+    governs:
+      occurrence: printers.attention
+  - name: event.printers.supply.low.report
+    governs:
+      occurrence: printers.supply.low
+  - name: event.printers.job.done.report
+    governs:
+      occurrence: printers.job.done

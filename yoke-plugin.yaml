@@ -1,0 +1,9 @@
+plugin: 1
+id: com.yoke.printers
+language: rust
+program: printers
+manifest: plugin/com.yoke.printers.yaml
+build:
+  in: plugin/
+  run: cargo build --release --target "$YOKE_RUST_TARGET" && cp "target/$YOKE_RUST_TARGET/release/printers" "$YOKE_OUT/printers"
+architectures: [x86_64, aarch64]
