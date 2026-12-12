@@ -10,6 +10,9 @@
 //! - **Occurrences** say what a person wants to know: `printers.attention` when a printer needs a hand —
 //!   out of paper, jammed, out of toner, a door open, stopped —, `printers.supply.low` when toner or ink
 //!   runs low, and `printers.job.done` when a job left the queue.
+//! - **Whether each printer answers** where it is reached — its host and port, or the USB bus — is tried
+//!   at every reading, as `reachable`; one that does not is a trouble, "off or unreachable". CUPS itself
+//!   finds out only when it sends it a job.
 //! - **CUPS is read every few seconds while a job is in the queue**, and every half minute otherwise.
 
 use std::collections::BTreeSet;
@@ -156,18 +159,20 @@ pub struct Printers {
     one: tokio::sync::Mutex<()>,
 }
 
+/// What a printer that does not answer where it is reached has, as a person reads it.
+pub const UNREACHABLE: &str = "off or unreachable";
+
 /// What a printer has to say, as (occurrence, severity, words, alert): stopped, and every alert a person
 /// reads.
 fn troubles(p: &crate::cups::Printer) -> BTreeSet<(&'static str, u8, String)> {
-    let mut out: BTreeSet<(&'static str, u8, String)> = p
-        .alerts
-        .iter()
-        .filter_map(|a| alert(a))
-        .map(|(words, sev)| (if sev >= 40 { ATTENTION } else { SUPPLY_LOW }, sev, words.to_string()))
-        .collect();
+    let mut out: BTreeSet<(&'static str, u8, String)> =
+        p.alerts.iter().filter_map(|a| alert(a)).map(|(words, sev)| (if sev >= 40 { ATTENTION } else { SUPPLY_LOW }, sev, words.to_string())).collect();
     if p.state == "stopped" {
         let why = if p.message.is_empty() { "stopped".to_string() } else { format!("stopped: {}", p.message) };
         out.insert((ATTENTION, 40, why));
+    }
+    if p.reachable == Some(false) {
+        out.insert((ATTENTION, 40, UNREACHABLE.to_string()));
     }
     out
 }
@@ -218,13 +223,22 @@ impl Printers {
             if let (Some(before), Some(now)) = (&s.reading, &next) {
                 for p in &now.printers {
                     let was = before.printers.iter().find(|q| q.name == p.name).map(troubles).unwrap_or_default();
+                    let name = if p.description.is_empty() { &p.name } else { &p.description };
                     for (o, sev, words) in troubles(p).difference(&was) {
-                        let name = if p.description.is_empty() { &p.name } else { &p.description };
                         told.push((o, *sev, format!("{name}: {words}"), json!({ "schema": SCHEMA, "printer": p.name, "text": words })));
+                    }
+                    let before_reach = before.printers.iter().find(|q| q.name == p.name).and_then(|q| q.reachable);
+                    if before_reach == Some(false) && p.reachable == Some(true) {
+                        told.push((ATTENTION, 10, format!("{name}: answers again"), json!({ "schema": SCHEMA, "printer": p.name, "text": "answers again" })));
                     }
                 }
                 for j in before.jobs.iter().filter(|j| !now.jobs.iter().any(|k| k.id == j.id)) {
-                    told.push((JOB_DONE, 10, format!("the job {} on {} left the queue", j.id, j.printer), json!({ "schema": SCHEMA, "id": j.id, "printer": j.printer })));
+                    told.push((
+                        JOB_DONE,
+                        10,
+                        format!("the job {} on {} left the queue", j.id, j.printer),
+                        json!({ "schema": SCHEMA, "id": j.id, "printer": j.printer }),
+                    ));
                 }
             }
             s.reading = next;

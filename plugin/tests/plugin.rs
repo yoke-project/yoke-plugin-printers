@@ -60,7 +60,14 @@ impl Cups for Fake {
 }
 
 fn office(alerts: &[&str], state: &str) -> Printer {
-    Printer { name: "Office".into(), description: "Brother".into(), state: state.into(), accepting: true, alerts: alerts.iter().map(|a| a.to_string()).collect(), ..Default::default() }
+    Printer {
+        name: "Office".into(),
+        description: "Brother".into(),
+        state: state.into(),
+        accepting: true,
+        alerts: alerts.iter().map(|a| a.to_string()).collect(),
+        ..Default::default()
+    }
 }
 
 fn command(r#type: &str, payload: Value) -> Event {
@@ -81,7 +88,8 @@ async fn troubles_and_jobs_are_told_as_they_come() {
     p.refresh(&core).await.unwrap();
     assert!(reports(core.take()).is_empty());
     assert!(p.busy());
-    *fake.reading.lock().unwrap() = Reading { running: true, default: Some("Office".into()), printers: vec![office(&["media-empty-error", "toner-low-report"], "idle")], jobs: vec![] };
+    *fake.reading.lock().unwrap() =
+        Reading { running: true, default: Some("Office".into()), printers: vec![office(&["media-empty-error", "toner-low-report"], "idle")], jobs: vec![] };
     p.refresh(&core).await.unwrap();
     assert_eq!(
         reports(core.take()),
@@ -112,8 +120,39 @@ async fn commands_run_cups_s_own() {
     handle(&core, &command(TEST, json!({ "name": "Office" })), &p).await.unwrap();
     assert_eq!(
         fake.ran.lock().unwrap().as_slice(),
-        ["cancel Office-3", "cancel -a Office", "lpoptions -d Office", "cupsenable Office", "lp -d Office -t Test page /usr/share/cups/data/default-testpage.pdf"]
+        [
+            "cancel Office-3",
+            "cancel -a Office",
+            "lpoptions -d Office",
+            "cupsenable Office",
+            "lp -d Office -t Test page /usr/share/cups/data/default-testpage.pdf"
+        ]
     );
     handle(&core, &command(CANCEL, json!({ "id": "-a" })), &p).await.unwrap();
     assert!(core.take().last().unwrap().starts_with("ack Failed invalid"));
+}
+
+#[tokio::test]
+async fn a_printer_that_stops_answering_is_told_and_so_is_its_return() {
+    let fake = Arc::new(Fake::default());
+    let at = |reachable: Option<bool>| Reading { running: true, default: None, printers: vec![Printer { reachable, ..office(&[], "idle") }], jobs: vec![] };
+    *fake.reading.lock().unwrap() = at(Some(true));
+    let p = Printers::new(fake.clone());
+    let core = Core::default();
+    p.refresh(&core).await.unwrap();
+    assert!(reports(core.take()).is_empty());
+    *fake.reading.lock().unwrap() = at(Some(false));
+    p.refresh(&core).await.unwrap();
+    assert_eq!(reports(core.take()), ["report printers.attention 40 Brother: off or unreachable"]);
+    p.activated(&core, STATUS).await.unwrap();
+    let v: Value = serde_json::from_str(core.take()[0].strip_prefix("emit printers.status ").unwrap()).unwrap();
+    assert_eq!(v["printers"][0]["reachable"], false);
+    assert_eq!(v["printers"][0]["troubles"][0]["text"], "off or unreachable");
+    *fake.reading.lock().unwrap() = at(Some(true));
+    p.refresh(&core).await.unwrap();
+    assert_eq!(reports(core.take()), ["report printers.attention 10 Brother: answers again"]);
+    // Where it cannot be tried, nothing is said.
+    *fake.reading.lock().unwrap() = at(None);
+    p.refresh(&core).await.unwrap();
+    assert!(reports(core.take()).is_empty());
 }
